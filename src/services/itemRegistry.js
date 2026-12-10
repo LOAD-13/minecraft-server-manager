@@ -709,6 +709,34 @@ function assetPath(ref, defaultNs, dir, ext) {
   return `assets/${ns}/${dir}/${rel}${ext}`;
 }
 
+// jar path -> Promise<{zip, entries: Map<name, entry>}>: each jar's central
+// directory is walked once (a big pack jar holds tens of thousands of entries),
+// keeping only model/texture entries, then icons are read by direct lookup.
+// shortcut: handles stay open for the panel's lifetime; fine for one server's mods dir.
+const jarIndexes = new Map();
+const MODEL_OR_TEXTURE_RE = /^assets\/[a-z0-9_.-]+\/(models|textures)\//;
+
+function jarIndex(jarPath) {
+  if (!jarIndexes.has(jarPath)) {
+    const loading = new Promise((resolve, reject) => {
+      yauzl.open(jarPath, { lazyEntries: true, autoClose: false }, (err, zip) => {
+        if (err) return reject(err);
+        const entries = new Map();
+        zip.on('entry', (entry) => {
+          if (MODEL_OR_TEXTURE_RE.test(entry.fileName)) entries.set(entry.fileName, entry);
+          zip.readEntry();
+        });
+        zip.on('end', () => resolve({ zip, entries }));
+        zip.on('error', reject);
+        zip.readEntry();
+      });
+    });
+    loading.catch(() => jarIndexes.delete(jarPath)); // retry on the next request
+    jarIndexes.set(jarPath, loading);
+  }
+  return jarIndexes.get(jarPath);
+}
+
 /**
  * PNG bytes of a modded item's icon, read from the jar(s) that ship its
  * namespace's assets (recorded in the registry's nsJars), or null when the
@@ -725,12 +753,9 @@ async function getItemIcon(serverId, id) {
     const read = async (entry) => {
       const entryNs = (ASSET_NS_RE.exec(entry) || [])[1];
       for (const jar of nsJars[entryNs] || []) {
-        const found = await pickZipEntries(
-          path.join(modsDir, jar),
-          (n) => n === entry,
-          (f) => f.size > 0
-        );
-        if (found.size) return found.get(entry);
+        const { zip, entries } = await jarIndex(path.join(modsDir, jar));
+        const hit = entries.get(entry);
+        if (hit) return readZipEntry(zip, hit);
       }
       return null;
     };

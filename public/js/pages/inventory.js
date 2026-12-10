@@ -165,7 +165,10 @@ function init(root) {
       if (vanilla ? iconBase : itemPath) {
         const abbrevEl = cell.querySelector('[data-slot-abbrev]');
         const img = document.createElement('img');
-        img.className = 'pointer-events-none absolute inset-0.5 object-contain [image-rendering:pixelated]';
+        // Explicit size: an absolutely positioned <img> otherwise renders at its
+        // intrinsic size, so 16px mod textures sat tiny in the corner.
+        img.className =
+          'pointer-events-none absolute inset-0 m-auto size-[80%] object-contain [image-rendering:pixelated]';
         img.alt = '';
         img.loading = 'lazy';
         img.src = vanilla

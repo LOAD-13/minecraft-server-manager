@@ -120,7 +120,7 @@ function init(root) {
     // (delete, move) can spin the on-page cell while the request runs.
     if (at) cell.dataset.slotKey = `${at.container}:${at.slot}`;
     cell.className =
-      'relative grid size-12 sm:size-14 place-items-center rounded border text-[11px] font-semibold select-none ' +
+      'relative grid size-12 sm:size-14 lg:size-16 place-items-center rounded border text-[11px] font-semibold select-none ' +
       (editable
         ? 'cursor-pointer transition hover:ring-2 hover:ring-diamond-400/60 focus-visible:ring-2 focus-visible:ring-diamond-400 '
         : '');
@@ -173,11 +173,7 @@ function init(root) {
           : `/api/servers/${serverId}/inventory/icon/${encodeURIComponent(ns)}/${encodeURIComponent(itemPath)}`;
         img.addEventListener('load', () => {
           abbrevEl?.classList.add('hidden');
-          // Animated textures are a vertical strip of frames - show the first.
-          if (img.naturalHeight > img.naturalWidth) {
-            img.classList.replace('object-contain', 'object-cover');
-            img.classList.add('object-top');
-          }
+          if (!vanilla) trimTexture(img);
         });
         img.addEventListener('error', () => {
           if (!vanilla) return img.remove();
@@ -195,6 +191,47 @@ function init(root) {
     if (onPick) cell.addEventListener('click', () => onPick(item || null));
     else if (at) cell.addEventListener('click', () => (item ? openSlotMenu(at, item) : openPlaceFlow(at)));
     return cell;
+  }
+
+  /**
+   * Mod textures often sit small inside a mostly transparent canvas (the game
+   * scales them up per model) and animated ones are a vertical frame strip.
+   * Crop the first frame to its opaque pixels, squared, so it fills the slot.
+   */
+  function trimTexture(img) {
+    if (img.dataset.trimmed) return;
+    img.dataset.trimmed = '1';
+    const w = img.naturalWidth;
+    const h = Math.min(img.naturalHeight, w); // first frame of an animation strip
+    if (!w || !h) return;
+    const src = document.createElement('canvas');
+    src.width = w;
+    src.height = h;
+    const ctx = src.getContext('2d', { willReadFrequently: true });
+    ctx.drawImage(img, 0, 0);
+    const px = ctx.getImageData(0, 0, w, h).data;
+    let x0 = w;
+    let y0 = h;
+    let x1 = -1;
+    let y1 = -1;
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) {
+        if (px[(y * w + x) * 4 + 3] === 0) continue;
+        if (x < x0) x0 = x;
+        if (x > x1) x1 = x;
+        if (y < y0) y0 = y;
+        if (y > y1) y1 = y;
+      }
+    }
+    if (x1 < 0) return;
+    const side = Math.max(x1 - x0 + 1, y1 - y0 + 1);
+    const out = document.createElement('canvas');
+    out.width = side;
+    out.height = side;
+    const sx = x0 - Math.floor((side - (x1 - x0 + 1)) / 2);
+    const sy = y0 - Math.floor((side - (y1 - y0 + 1)) / 2);
+    out.getContext('2d').drawImage(src, sx, sy, side, side, 0, 0, side, side);
+    img.src = out.toDataURL();
   }
 
   function fillGrid(containerId, count, itemsBySlot, offset = 0, container = null) {

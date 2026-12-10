@@ -52,17 +52,19 @@
         {{! The 9-wide slot grids are ~392px min - wider than a phone. Scroll
             them inside the card instead of widening the page (same pattern as
             every data table). }}
-        <div class="mb-1 eyebrow">Main</div>
-        <div class="overflow-x-auto"><div class="grid w-max grid-cols-9 gap-1" id="inv-grid-main"></div></div>
-        <div class="mb-1 mt-3 eyebrow">Hotbar</div>
-        <div class="overflow-x-auto"><div class="grid w-max grid-cols-9 gap-1" id="inv-grid-hotbar"></div></div>
-        <div class="mb-1 mt-3 eyebrow">Armor &amp; offhand</div>
-        <div class="overflow-x-auto"><div class="grid w-max grid-cols-5 gap-1" id="inv-grid-armor"></div></div>
+        <div class="overflow-x-auto"><div class="mx-auto w-max">
+          <div class="mb-1 eyebrow">Main</div>
+          <div class="grid w-max grid-cols-9 gap-1" id="inv-grid-main"></div>
+          <div class="mb-1 mt-3 eyebrow">Hotbar</div>
+          <div class="grid w-max grid-cols-9 gap-1" id="inv-grid-hotbar"></div>
+          <div class="mb-1 mt-3 eyebrow">Armor &amp; offhand</div>
+          <div class="grid w-max grid-cols-5 gap-1" id="inv-grid-armor"></div>
+        </div></div>
       </div>
 
       <div class="card p-4">
         <h3 class="mb-3 flex items-center gap-2 font-semibold">{{{icon 'box' 'size-4'}}} Ender Chest</h3>
-        <div class="overflow-x-auto"><div class="grid w-max grid-cols-9 gap-1" id="inv-grid-ender"></div></div>
+        <div class="overflow-x-auto"><div class="mx-auto grid w-max grid-cols-9 gap-1" id="inv-grid-ender"></div></div>
       </div>
     </div>
   </div>

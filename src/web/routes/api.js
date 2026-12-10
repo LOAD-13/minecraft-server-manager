@@ -1735,7 +1735,7 @@ router.use('/servers/:id/analytics', requireCapForWrites('players'), require('./
 // ---- Inventory forensics ----
 router.use('/servers/:id/inventory', requireCapForWrites('content'), require('./inventory'));
 router.use('/inventory', require('./inventory').globalSearch);
-router.use('/servers/:id/pokemon', require('./pokemon'));
+router.use('/servers/:id/pokemon', requireCapForWrites('content'), require('./pokemon'));
 
 // ---- Item registry (JEI-style browser, built from the server's own jars) ----
 router.use('/servers/:id/items', requireCapForWrites('content'), require('./items'));

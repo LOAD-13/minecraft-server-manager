@@ -151,6 +151,7 @@ const CAPABILITY_INFO = {
       'POST /api/servers/:id/worlds/:world/shrink',
       'GET /api/servers/:id/integrations/invite/modpack.mrpack',
       'WRITES /api/servers/:id/inventory/*',
+      'WRITES /api/servers/:id/pokemon/*',
       'WRITES /api/servers/:id/items/*',
       'POST /api/updates/ignore (this server)',
       'POST /api/worlds/extract (this server as source)',

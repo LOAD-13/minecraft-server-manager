@@ -113,6 +113,28 @@ router.get(
   })
 );
 
+// A modded item's flat texture, read from the mod jar that ships it (404 when
+// none is found - the slot keeps its text abbreviation).
+router.get(
+  '/icon/:ns/:path',
+  asyncHandler(async (req, res, next) => {
+    const ns = z
+      .string()
+      .regex(/^[a-z0-9_.-]{1,64}$/)
+      .parse(req.params.ns);
+    const itemPath = z
+      .string()
+      .regex(/^[a-z0-9_.-]{1,120}$/)
+      .parse(req.params.path);
+    const { server } = await loadContext(req);
+    const png = await itemRegistry.getItemIcon(server.id, `${ns}:${itemPath}`);
+    if (!png) return res.sendStatus(404);
+    res.set('Content-Type', 'image/png');
+    res.set('Cache-Control', 'private, max-age=86400');
+    res.send(png);
+  })
+);
+
 router.get(
   '/player/:uuid',
   rejectCrossSiteGet,

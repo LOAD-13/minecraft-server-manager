@@ -31,12 +31,15 @@ const path = require('node:path');
 const yauzl = require('yauzl');
 const db = require('../db');
 const { dataPath } = require('../storage/pathGuard');
+const logger = require('../logger')(path.basename(__filename));
+const { serializeError } = require('../utils/logSanitize');
 
 const CACHE_PREFIX = 'item-registry:';
 const LANG_RE = /^assets\/([a-z0-9_.-]+)\/lang\/en_us\.json$/i;
 const META_RE = /^(META-INF\/(neoforge\.)?mods\.toml|fabric\.mod\.json|quilt\.mod\.json)$/;
 const NESTED_SERVER_RE = /^META-INF\/versions\/[^/]+\/server[^/]*\.jar$/;
 const KEY_RE = /^(item|block)\.([a-z0-9_-]+)\.([a-z0-9_-]+)$/;
+const ASSET_NS_RE = /^assets\/([a-z0-9_.-]+)\//;
 const JAR_CONCURRENCY = 8;
 
 // Official Mojang SERVER jars (plain or the modern "bundler" form) never ship
@@ -448,7 +451,7 @@ async function computeFingerprint(serverId) {
   // identity to key off - mc_version explicitly, so switching it pre-launch
   // still invalidates the (otherwise empty) cached registry.
   const mcVersion = require('./servers').getServer(serverId)?.mc_version || '';
-  return `v2|${count}|${totalSize}|${Math.round(maxMtime)}|${vanilla}|${mcVersion}`;
+  return `v3|${count}|${totalSize}|${Math.round(maxMtime)}|${vanilla}|${mcVersion}`;
 }
 
 // ---------------------------------------------------------------------------
@@ -500,16 +503,23 @@ async function buildRegistry(serverId, { onProgress = () => {} } = {}) {
   }
 
   let done = 0;
+  const nsJars = {}; // asset namespace -> jar file names that ship assets/<ns>/ (icon lookups)
   const scanJar = async (name) => {
     let found;
+    const assetNs = new Set();
     try {
-      found = await pickZipEntries(path.join(modsDir, name), (n) => LANG_RE.test(n) || META_RE.test(n));
+      found = await pickZipEntries(path.join(modsDir, name), (n) => {
+        const m = ASSET_NS_RE.exec(n);
+        if (m) assetNs.add(m[1]);
+        return LANG_RE.test(n) || META_RE.test(n);
+      });
     } catch {
       return; // corrupt/unreadable jar - never fatal
     } finally {
       done += 1;
       onProgress(done, jars.length, name);
     }
+    for (const ns of assetNs) (nsJars[ns] ||= []).push(name);
 
     // Jar-level display names: modId -> name from whichever metadata is present.
     const jarNames = new Map();
@@ -574,6 +584,7 @@ async function buildRegistry(serverId, { onProgress = () => {} } = {}) {
     fingerprint,
     vanillaJar: vanilla ? path.relative(dataPath('servers', serverId), vanilla.jarPath).replace(/\\/g, '/') : null,
     jarCount: jars.length,
+    nsJars,
   };
 
   db.run(
@@ -667,12 +678,108 @@ async function search(serverId, { q = '', mod = '', kind = '', limit = 100, offs
   return { items: scored.slice(start, start + n).map(([, item]) => item), total };
 }
 
+// ---------------------------------------------------------------------------
+// mod item icons - flat texture straight out of the mod jar that ships it
+
+const TEXTURE_KEYS = ['layer0', 'all', 'side', 'front', 'texture', 'top', 'particle'];
+// shortcut: not keyed on the registry fingerprint, so a changed mod keeps its old icon until the panel restarts.
+const iconCache = new Map(); // `${serverId}|${id}` -> Buffer | null
+const ICON_CACHE_CAP = 2000;
+
+/** The texture ref a flat icon should use from a model's `textures` map (follows `#key` refs). */
+function pickTexture(textures) {
+  if (!textures || typeof textures !== 'object') return null;
+  const deref = (v, depth = 0) =>
+    typeof v === 'string' && v.startsWith('#') && depth < 5 ? deref(textures[v.slice(1)], depth + 1) : v;
+  const usable = (v) => (typeof v === 'string' && !v.startsWith('#') ? v : null);
+  for (const key of TEXTURE_KEYS) {
+    const hit = usable(deref(textures[key]));
+    if (hit) return hit;
+  }
+  for (const v of Object.values(textures)) {
+    const hit = usable(deref(v));
+    if (hit) return hit;
+  }
+  return null;
+}
+
+/** "ns:kind/name" (or "kind/name" in `defaultNs`) -> asset path under `dir` with `ext`. */
+function assetPath(ref, defaultNs, dir, ext) {
+  const [ns, rel] = ref.includes(':') ? ref.split(':', 2) : [defaultNs, ref];
+  return `assets/${ns}/${dir}/${rel}${ext}`;
+}
+
+/**
+ * PNG bytes of a modded item's icon, read from the jar(s) that ship its
+ * namespace's assets (recorded in the registry's nsJars), or null when the
+ * item has no flat texture we can find. Cached in memory per server.
+ */
+async function getItemIcon(serverId, id) {
+  const key = `${serverId}|${id}`;
+  if (iconCache.has(key)) return iconCache.get(key);
+  const [ns, itemPath] = String(id).split(':');
+  let png = null;
+  try {
+    const { nsJars = {} } = await getRegistry(serverId);
+    const modsDir = dataPath('servers', serverId, 'mods');
+    const read = async (entry) => {
+      const entryNs = (ASSET_NS_RE.exec(entry) || [])[1];
+      for (const jar of nsJars[entryNs] || []) {
+        const found = await pickZipEntries(
+          path.join(modsDir, jar),
+          (n) => n === entry,
+          (f) => f.size > 0
+        );
+        if (found.size) return found.get(entry);
+      }
+      return null;
+    };
+    const readJson = async (entry) => {
+      const buf = await read(entry);
+      try {
+        return buf ? JSON.parse(String(buf)) : null;
+      } catch {
+        return null; // malformed model - fall through to the conventional texture paths
+      }
+    };
+    let texture = null;
+    let model = await readJson(`assets/${ns}/models/item/${itemPath}.json`);
+    // Block items point at a block model: follow mod-owned parents a few levels.
+    for (let depth = 0; model && !texture && depth < 4; depth++) {
+      texture = pickTexture(model.textures);
+      const parent = typeof model.parent === 'string' ? model.parent : '';
+      if (texture || !parent || parent.startsWith('minecraft:') || parent.startsWith('builtin/')) break;
+      model = await readJson(assetPath(parent, ns, 'models', '.json'));
+    }
+    const candidates = [
+      texture && assetPath(texture, ns, 'textures', '.png'),
+      `assets/${ns}/textures/item/${itemPath}.png`,
+      `assets/${ns}/textures/block/${itemPath}.png`,
+    ].filter(Boolean);
+    for (const entry of candidates) {
+      png = await read(entry);
+      if (png) break;
+    }
+  } catch (err) {
+    logger.debug('Could not read a mod item icon.', {
+      serverId,
+      id,
+      err: serializeError(err, { includeStack: false }),
+    });
+  }
+  if (iconCache.size >= ICON_CACHE_CAP) iconCache.delete(iconCache.keys().next().value);
+  iconCache.set(key, png);
+  return png;
+}
+
 module.exports = {
   buildRegistry,
   getRegistry,
   getMods,
   search,
   iconBaseUrl,
+  getItemIcon,
+  pickTexture,
   // exported for tests
   parseLang,
   parseModsToml,

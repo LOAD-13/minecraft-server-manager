@@ -71,6 +71,15 @@ test('computeFingerprint counts mod jars and reflects mc_version', async () => {
   fs.writeFileSync(path.join(mods, 'notes.txt'), 'not a jar');
 
   const fp = await reg.computeFingerprint(sid);
-  // v2|count|totalSize|mtime|vanilla|mc_version
-  assert.match(fp, /^v2\|2\|300\|/);
+  // v3|count|totalSize|mtime|vanilla|mc_version
+  assert.match(fp, /^v3\|2\|300\|/);
+});
+
+test('pickTexture prefers layer0, follows #refs, falls back to any texture', () => {
+  assert.equal(reg.pickTexture({ layer0: 'cobblemon:item/poke_ball' }), 'cobblemon:item/poke_ball');
+  assert.equal(reg.pickTexture({ particle: '#side', side: 'mod:block/x_side' }), 'mod:block/x_side');
+  assert.equal(reg.pickTexture({ all: 'mod:block/y' }), 'mod:block/y');
+  assert.equal(reg.pickTexture({ weird: 'mod:block/z' }), 'mod:block/z');
+  assert.equal(reg.pickTexture({ a: '#a' }), null);
+  assert.equal(reg.pickTexture(null), null);
 });

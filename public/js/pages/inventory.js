@@ -158,17 +158,29 @@ function init(root) {
         ${item.count > 1 ? `<span class="absolute bottom-0 right-0.5 text-[9px] font-bold">${esc(item.count)}</span>` : ''}
         ${enchanted ? '<span class="absolute left-0.5 top-0 text-[9px]">*</span>' : ''}
         ${hasNested ? '<span class="absolute left-0.5 bottom-0.5 size-1.5 rounded-full bg-grass-400" aria-hidden="true"></span>' : ''}`;
-      // The bundled icon set only covers vanilla - modded items (and the rare
-      // vanilla id it's missing) just keep the text abbreviation as-is.
-      if (iconBase && item.id.startsWith('minecraft:')) {
+      // Vanilla ids use the bundled icon set; modded ids load their texture out
+      // of the mod jar. Either way a miss keeps the text abbreviation.
+      const [ns, itemPath] = item.id.split(':');
+      const vanilla = ns === 'minecraft';
+      if (vanilla ? iconBase : itemPath) {
         const abbrevEl = cell.querySelector('[data-slot-abbrev]');
         const img = document.createElement('img');
         img.className = 'pointer-events-none absolute inset-0.5 object-contain [image-rendering:pixelated]';
         img.alt = '';
         img.loading = 'lazy';
-        img.src = `${iconBase}/${item.id.slice('minecraft:'.length)}.png`;
-        img.addEventListener('load', () => abbrevEl?.classList.add('hidden'));
+        img.src = vanilla
+          ? `${iconBase}/${itemPath}.png`
+          : `/api/servers/${serverId}/inventory/icon/${encodeURIComponent(ns)}/${encodeURIComponent(itemPath)}`;
+        img.addEventListener('load', () => {
+          abbrevEl?.classList.add('hidden');
+          // Animated textures are a vertical strip of frames - show the first.
+          if (img.naturalHeight > img.naturalWidth) {
+            img.classList.replace('object-contain', 'object-cover');
+            img.classList.add('object-top');
+          }
+        });
         img.addEventListener('error', () => {
+          if (!vanilla) return img.remove();
           // No local texture (bed/banner/chest/head/… - see itemGlyph.js) -
           // a purpose-built glyph beats the 2-3 letter text abbreviation.
           const glyph = document.createElement('span');

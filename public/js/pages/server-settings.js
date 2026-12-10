@@ -222,7 +222,11 @@ function init(serverId) {
           toast(data.error || friendlyError(res, { action: 'upload that icon' }), { kind: 'error', timeout: 8000 });
           return;
         }
-        toast('Custom icon uploaded.');
+        toast(
+          data.serverListIcon
+            ? 'Custom icon uploaded. The Minecraft server list shows it after the next start.'
+            : 'Custom icon uploaded.'
+        );
         setTimeout(() => location.reload(), 700);
       } catch {
         toast(friendlyError(null, { action: 'upload that icon' }), { kind: 'error' });

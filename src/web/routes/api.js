@@ -2314,6 +2314,7 @@ router.get(
 const ICON_MAX_BYTES = 16 * 1024 * 1024;
 const ICON_EXTS = { 'image/png': '.png', 'image/jpeg': '.jpg', 'image/webp': '.webp', 'image/svg+xml': '.svg' };
 const MAX_ICON_DIMENSION = 8192;
+const SERVER_LIST_ICON_FILE = '.msm-server-icon.img'; // in the server's data dir, read by the itzg image as ICON
 const iconUpload = multer({ dest: dataPath('tmp'), limits: { fileSize: ICON_MAX_BYTES, files: 1 } });
 
 // multipart field: 'icon'. Stores data/library/icons/custom/<serverId><ext>
@@ -2373,14 +2374,31 @@ router.post('/servers/:id/icon', requireCap('settings'), iconUpload.single('icon
       }
     }
     db.run('UPDATE servers SET icon = ? WHERE id = ?', `custom:${filename}`, server.id);
+    // Raster icons also become the Minecraft server-list icon: the itzg image
+    // scales/converts ICON to a 64x64 server-icon.png on every start, so only
+    // the file changes on later uploads (the env is set once).
+    const serverListIcon = ext !== '.svg';
+    if (serverListIcon) {
+      await fsp.copyFile(path.join(destDir, filename), dataPath('servers', server.id, SERVER_LIST_ICON_FILE));
+      const env = servers.getServer(server.id).env || {};
+      if (env.ICON !== `/data/${SERVER_LIST_ICON_FILE}` || env.OVERRIDE_ICON !== 'TRUE') {
+        servers.updateServer(
+          server.id,
+          { env: { ...env, ICON: `/data/${SERVER_LIST_ICON_FILE}`, OVERRIDE_ICON: 'TRUE' } },
+          { actor: req.user.username }
+        );
+      }
+    }
     eventsService.recordEvent({
       serverId: server.id,
       actor: req.user.username,
       type: 'config-changed',
-      summary: 'Custom server icon uploaded.',
+      summary: serverListIcon
+        ? 'Custom server icon uploaded. The Minecraft server list shows it after the next start.'
+        : 'Custom server icon uploaded.',
     });
     logger.info('Uploaded a custom server icon.', { serverId: server.id, actor: req.user.username });
-    res.json({ ok: true, icon: `custom:${filename}`, url: `/api/icons/custom/${filename}` });
+    res.json({ ok: true, icon: `custom:${filename}`, url: `/api/icons/custom/${filename}`, serverListIcon });
   } catch (err) {
     if (req.file && !consumed) {
       await fsp.rm(req.file.path, { force: true }).catch((e) => {

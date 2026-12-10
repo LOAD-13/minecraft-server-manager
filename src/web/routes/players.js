@@ -1,4 +1,4 @@
-﻿'use strict';
+'use strict';
 
 // Player management API. Mounted at /api/servers/:id/players (mergeParams
 // carries :id down from the mount point).
@@ -10,7 +10,7 @@ const { z } = require('zod');
 const servers = require('../../services/servers');
 const players = require('../../services/players');
 const playerNotes = require('../../services/playerNotes');
-const { resolveSkin, getSkinImage } = require('../../services/skins');
+const { resolveServerSkin, getSkinImage } = require('../../services/skins');
 const { inspectStatus } = require('../../docker/containers');
 const biomes = require('../../config/biomes');
 const { PLAYER_NAME_RE } = require('../../utils/playerName');
@@ -132,7 +132,7 @@ router.get(
 );
 
 // Skin lookup for the roster's head images. Returns { url, model } or null
-// when Mojang has no profile for that uuid. Best-effort: a failure here is the
+// when neither Mojang nor the server's SkinRestorer data has one. Best-effort: a failure here is the
 // signal for the UI to keep its placeholder head, never an error page.
 router.get(
   '/skin/:uuid',
@@ -143,7 +143,7 @@ router.get(
       .regex(/^[0-9a-f]{8}-?[0-9a-f]{4}-?[0-9a-f]{4}-?[0-9a-f]{4}-?[0-9a-f]{12}$/i)
       .parse(req.params.uuid);
     try {
-      res.json({ ok: true, skin: await resolveSkin(uuid) });
+      res.json({ ok: true, skin: await resolveServerSkin(req.params.id, uuid) });
     } catch (err) {
       logger.debug('Could not resolve a skin; the UI will use a placeholder head.', {
         uuid,
@@ -181,7 +181,7 @@ router.post(
         const uuid = unique[cursor++];
         if (uuid === undefined) return;
         try {
-          const skin = await resolveSkin(uuid);
+          const skin = await resolveServerSkin(req.params.id, uuid);
           if (skin && skin.url) {
             await getSkinImage(skin.url).catch(() => null);
           }
@@ -208,7 +208,7 @@ router.get(
       .parse(req.params.uuid);
     let url;
     try {
-      const skin = await resolveSkin(uuid);
+      const skin = await resolveServerSkin(req.params.id, uuid);
       url = skin && skin.url;
       if (!url) return res.sendStatus(404);
       const buffer = await getSkinImage(url);

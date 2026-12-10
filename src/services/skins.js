@@ -10,8 +10,10 @@
 // crop the head without the texture CDN tainting it) and held in an in-memory
 // cache - skins are a few KB and content-addressed, so this never goes stale.
 
+const fs = require('node:fs');
 const path = require('node:path');
 const db = require('../db');
+const { dataPath } = require('../storage/pathGuard');
 const logger = require('../logger')(path.basename(__filename));
 const { serializeError } = require('../utils/logSanitize');
 
@@ -91,7 +93,37 @@ async function resolveSkin(uuid) {
   return skin;
 }
 
-module.exports = { resolveSkin, getSkinImage };
+/** {url, model} from one parsed SkinRestorer player file (same textures blob Mojang serves), or null. */
+function skinFromSkinRestorer(json) {
+  const skin = decodeTextures(json && json.value && json.value.value)?.SKIN;
+  return skin && skin.url ? { url: skin.url, model: skin.metadata?.model === 'slim' ? 'slim' : 'wide' } : null;
+}
+
+/**
+ * Offline-mode players have no Mojang profile; the SkinRestorer mod keeps the
+ * skin it applied in <world>/skinrestorer/<uuid>.json. Null when absent.
+ */
+function skinRestorerSkin(serverId, uuid) {
+  const hex = String(uuid).replace(/-/g, '').toLowerCase();
+  const dashed = `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+  try {
+    const server = require('./servers').getServer(serverId);
+    if (!server) return null;
+    const level = require('./worlds').activeLevelName(server);
+    const file = dataPath('servers', serverId, level, 'skinrestorer', `${dashed}.json`);
+    return skinFromSkinRestorer(JSON.parse(fs.readFileSync(file, 'utf8')));
+  } catch {
+    return null; // no SkinRestorer file for this player
+  }
+}
+
+/** Mojang skin first, then the server's SkinRestorer copy (offline-mode players). */
+async function resolveServerSkin(serverId, uuid) {
+  const skin = await resolveSkin(uuid).catch(() => null);
+  return skin || skinRestorerSkin(serverId, uuid);
+}
+
+module.exports = { resolveSkin, getSkinImage, skinFromSkinRestorer, resolveServerSkin };
 
 /**
  * Fetch a skin texture's PNG bytes for proxying, with an in-memory cache keyed

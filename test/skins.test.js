@@ -115,3 +115,16 @@ test('getSkinImage fetches and in-memory caches pixel bytes', async () => {
     global.fetch = realFetch;
   }
 });
+
+test('skinFromSkinRestorer decodes the stored textures blob', () => {
+  const { skinFromSkinRestorer } = require('../src/services/skins');
+  const blob = (textures) => Buffer.from(JSON.stringify({ textures })).toString('base64');
+  const url = 'http://textures.minecraft.net/texture/abc';
+  assert.deepEqual(skinFromSkinRestorer({ value: { value: blob({ SKIN: { url } }) } }), { url, model: 'wide' });
+  assert.deepEqual(skinFromSkinRestorer({ value: { value: blob({ SKIN: { url, metadata: { model: 'slim' } } }) } }), {
+    url,
+    model: 'slim',
+  });
+  assert.equal(skinFromSkinRestorer({ value: { value: 'not base64 json' } }), null);
+  assert.equal(skinFromSkinRestorer(null), null);
+});
